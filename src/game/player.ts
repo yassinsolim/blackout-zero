@@ -20,6 +20,7 @@ export class Player implements Combatant {
   health = BASE_HEALTH;
   maxHealth = BASE_HEALTH;
   sinceHurt = 99;
+  sinceShot = 99;
   ads = 0;
   weapons: Weapon[] = [];
   index = 0;
@@ -51,7 +52,7 @@ export class Player implements Combatant {
     this.ads = this.melee = 0;
     this.alive = true;
     this.health = this.maxHealth;
-    this.sinceHurt = 99;
+    this.sinceHurt = this.sinceShot = 99;
   }
 
   select(i: number): boolean {
@@ -64,6 +65,7 @@ export class Player implements Combatant {
 
   regen(dt: number): void {
     this.sinceHurt += dt;
+    this.sinceShot += dt;
     if (this.sinceHurt > REGEN_DELAY) this.health = Math.min(this.maxHealth, this.health + REGEN_RATE * dt);
   }
 

@@ -1,6 +1,6 @@
 import { loadSettings } from './engine/settings';
 import type { App } from './game/app';
-import type { StageId } from './maps/stage';
+import type { StageId } from './maps';
 import { Menu } from './ui/menu';
 
 declare global {

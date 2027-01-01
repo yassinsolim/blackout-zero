@@ -1,24 +1,16 @@
-import type { Vec3 } from '../engine/math';
-import { BLOCK_ALL, BLOCK_MOVE } from '../physics/collision';
-import { BoxList, type MapData } from './types';
-import type { WeaponId } from '../weapons/defs';
-import type { PerkId } from '../modes/economy';
+import { BLOCK_MOVE } from '../physics/collision';
+import {
+  addMachines, addWall, WALL_HEIGHT, WALL_THICKNESS, windowAt,
+  type FixtureSpot, type PerkSpot, type Roof, type WallBuy, type WindowSpot, type ZombiesMap,
+} from './compound';
+import { BoxList } from './types';
 
-export const WALL_HEIGHT = 3.4;
 const X = 16;
 const Z = 9;
-const T = 0.5;
+const T = WALL_THICKNESS;
 const DIVIDER = 5;
 
-export const WINDOW = { width: 1.7, sill: 0.95, top: 2.35 };
-
-/** A boarded window. `nx, nz` points outside. */
-export interface WindowSpot extends Vec3 {
-  nx: number;
-  nz: number;
-}
-
-export const WINDOWS: readonly WindowSpot[] = [
+const WINDOWS: readonly WindowSpot[] = [
   { x: -X, y: 0, z: 0, nx: -1, nz: 0 },
   { x: -11, y: 0, z: -Z, nx: 0, nz: -1 },
   { x: -11, y: 0, z: Z, nx: 0, nz: 1 },
@@ -29,13 +21,8 @@ export const WINDOWS: readonly WindowSpot[] = [
   { x: X, y: 0, z: 0, nx: 1, nz: 0 },
 ];
 
-/** Something on a wall or the floor to buy; `yaw` turns its front into the room. */
-export interface FixtureSpot extends Vec3 {
-  yaw: number;
-}
-
 const inner = T / 2;
-export const WALL_BUYS: readonly (FixtureSpot & { weapon: WeaponId })[] = [
+const WALL_BUYS: readonly WallBuy[] = [
   { weapon: 'm870', x: -7.2, y: 1.5, z: -Z + inner, yaw: 0 },
   { weapon: 'vx7', x: -7.2, y: 1.5, z: Z - inner, yaw: Math.PI },
   { weapon: 'm416', x: 7.2, y: 1.5, z: -Z + inner, yaw: 0 },
@@ -43,60 +30,32 @@ export const WALL_BUYS: readonly (FixtureSpot & { weapon: WeaponId })[] = [
   { weapon: 'usp45', x: DIVIDER - inner, y: 1.5, z: 1.9, yaw: -Math.PI / 2 },
 ];
 
-export const PERK_SPOTS: readonly (FixtureSpot & { perk: PerkId })[] = [
+const PERK_SPOTS: readonly PerkSpot[] = [
   { perk: 'juggernaut', x: -X + 0.72, y: 0, z: -5, yaw: Math.PI / 2 },
   { perk: 'sleight', x: X - 0.72, y: 0, z: 5, yaw: -Math.PI / 2 },
   { perk: 'doubletap', x: -DIVIDER + 0.72, y: 0, z: 0, yaw: Math.PI / 2 },
 ];
 
-export const CRATE_SPOT: FixtureSpot = { x: DIVIDER - 0.75, y: 0, z: -0.9, yaw: -Math.PI / 2 };
-export const UPGRADE_SPOT: FixtureSpot = { x: DIVIDER + 0.85, y: 0, z: 0, yaw: Math.PI / 2 };
-export const BUNKER_SPAWN = { x: 0, y: 0, z: 3.5, yaw: 0 };
+const CRATE_SPOT: FixtureSpot = { x: DIVIDER - 0.75, y: 0, z: -0.9, yaw: -Math.PI / 2 };
+const UPGRADE_SPOT: FixtureSpot = { x: DIVIDER + 0.85, y: 0, z: 0, yaw: Math.PI / 2 };
+const SPAWN = { x: 0, y: 0, z: 3.5, yaw: 0 };
 
-/** Roofed rectangles (x0, z0, x1, z1); the yard between them is open to the rain. */
-export const ROOFS: readonly (readonly [number, number, number, number])[] = [
+/** The yard between them is open to the rain. */
+const ROOFS: readonly Roof[] = [
   [-X - T / 2, -Z - T / 2, -DIVIDER + T / 2, Z + T / 2],
   [DIVIDER - T / 2, -Z - T / 2, X + T / 2, Z + T / 2],
 ];
 
-export function bunker(): MapData {
+export function bunker(): ZombiesMap {
   const b = new BoxList();
   b.add('slab', 0, -1, 0, X * 2 + T, 1, Z * 2 + T);
   // Outside ground is lower so the slab edge reads; zombies there ignore collision.
   b.add('mud', 0, -1.03, 0, 80, 1, 64);
 
-  /** Wall along one axis with openings cut out. `to` of 0 is a doorway. */
-  const wall = (
-    along: 'x' | 'z', fixed: number, from: number, to: number,
-    openings: readonly { at: number; width: number; sill: number; top: number }[],
-  ): void => {
-    const put = (a: number, c: number, y: number, h: number, flags = BLOCK_ALL, surface: 'concrete' | 'none' = 'concrete'): void => {
-      const mid = (a + c) / 2;
-      const len = c - a;
-      if (along === 'x') b.add(surface, mid, y, fixed, len, h, T, 0xffffff, flags);
-      else b.add(surface, fixed, y, mid, T, h, len, 0xffffff, flags);
-    };
-    let cursor = from;
-    for (const o of openings) {
-      const a = o.at - o.width / 2;
-      const c = o.at + o.width / 2;
-      put(cursor, a, 0, WALL_HEIGHT);
-      if (o.sill > 0) {
-        put(a, c, 0, o.sill);
-        // The player cannot leave through a window; bullets can.
-        put(a, c, o.sill, o.top - o.sill, BLOCK_MOVE, 'none');
-      }
-      put(a, c, o.top, WALL_HEIGHT - o.top);
-      cursor = c;
-    }
-    put(cursor, to, 0, WALL_HEIGHT);
-  };
-
-  const win = (at: number): { at: number; width: number; sill: number; top: number } => ({ at, ...WINDOW });
   for (const s of [-1, 1]) {
-    wall('x', s * Z, -X - T / 2, X + T / 2, [win(-11), win(0), win(11)]);
-    wall('z', s * X, -Z + T / 2, Z - T / 2, [win(0)]);
-    wall('z', s * DIVIDER, -Z + T / 2, Z - T / 2, [
+    addWall(b, 'x', s * Z, -X - T / 2, X + T / 2, [windowAt(-11), windowAt(0), windowAt(11)]);
+    addWall(b, 'z', s * X, -Z + T / 2, Z - T / 2, [windowAt(0)]);
+    addWall(b, 'z', s * DIVIDER, -Z + T / 2, Z - T / 2, [
       { at: -5.4, width: 2.3, sill: 0, top: 2.6 },
       { at: 5.4, width: 2.3, sill: 0, top: 2.6 },
     ]);
@@ -117,15 +76,21 @@ export function bunker(): MapData {
   b.add('concrete', -2.6, 0, -4.2, 2.2, 0.9, 0.6);
   b.add('concrete', 2.6, 0, 5.2, 2.2, 0.9, 0.6);
 
-  // Machines
-  for (const p of PERK_SPOTS) b.add('none', p.x, 0, p.z, 0.95, 2.1, 1.1);
-  b.add('none', CRATE_SPOT.x, 0, CRATE_SPOT.z, 0.9, 0.8, 1.9);
-  b.add('none', UPGRADE_SPOT.x, 0, UPGRADE_SPOT.z, 1.1, 1.5, 1.7);
+  addMachines(b, PERK_SPOTS, CRATE_SPOT, UPGRADE_SPOT);
 
   const edge = T / 2;
   return {
+    kind: 'zombies',
     name: 'Der Bunker',
     boxes: b.boxes,
+    turned: b.turnedBoxes,
     bounds: { minX: -X + edge, maxX: X - edge, minZ: -Z + edge, maxZ: Z - edge },
+    windows: WINDOWS,
+    wallBuys: WALL_BUYS,
+    perks: PERK_SPOTS,
+    crate: CRATE_SPOT,
+    upgrade: UPGRADE_SPOT,
+    spawn: SPAWN,
+    roofs: ROOFS,
   };
 }

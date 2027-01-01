@@ -3,7 +3,7 @@ import { BOARDS, type Barrier } from '../ai/zombie';
 import { GeoBatch } from '../engine/geo';
 import { mulberry32, smoothstep } from '../engine/math';
 import { paint, surfaceMaterial } from '../engine/textures';
-import { CRATE_SPOT, PERK_SPOTS, UPGRADE_SPOT, WALL_BUYS, WINDOW, WINDOWS, type FixtureSpot } from '../maps/bunker';
+import { WINDOW, type FixtureSpot, type ZombiesMap } from '../maps/compound';
 import { CRATE_ROLL_TIME, CRATE_TAKE_TIME, PERKS, UPGRADE_COST, WALL_COST, type MysteryCrate } from '../modes/economy';
 import { WEAPON_ORDER, WEAPONS, type WeaponId } from '../weapons/defs';
 import { buildWeapon } from '../weapons/models';
@@ -11,7 +11,7 @@ import { buildWeapon } from '../weapons/models';
 const FONT = '"Bahnschrift","Arial Narrow",sans-serif';
 const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
 
-/** Everything in the bunker that can be bought, rolled or repaired, as scenery. */
+/** Everything on a zombies map that can be bought, rolled or repaired, as scenery. */
 export class Fixtures {
   readonly group = new THREE.Group();
   private readonly boards: THREE.Mesh[][] = [];
@@ -27,9 +27,9 @@ export class Fixtures {
   private readonly painted = this.own(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.45 }));
   private readonly glow = this.own(new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(2.4, 2.4, 2.4) }));
 
-  constructor() {
-    for (const w of WALL_BUYS) this.wallBuy(w, w.weapon);
-    for (const p of PERK_SPOTS) this.perkMachine(p, p.perk);
+  constructor(private readonly map: ZombiesMap) {
+    for (const w of map.wallBuys) this.wallBuy(w, w.weapon);
+    for (const p of map.perks) this.perkMachine(p, p.perk);
     this.beam = this.crate();
     this.ring = this.upgradeMachine();
     this.windows();
@@ -140,7 +140,7 @@ export class Fixtures {
   }
 
   private crate(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> {
-    const g = this.at(CRATE_SPOT);
+    const g = this.at(this.map.crate);
     const wood = 0x5b3f26;
     const b = new GeoBatch();
     for (const s of [-1, 1]) {
@@ -190,7 +190,7 @@ export class Fixtures {
   }
 
   private upgradeMachine(): THREE.Mesh {
-    const g = this.at(UPGRADE_SPOT);
+    const g = this.at(this.map.upgrade);
     const b = new GeoBatch();
     b.box(1.66, 0.84, 1.0, [0, 0.42, 0], 0x2a2440, undefined, 0.07);
     b.box(1.72, 0.1, 1.08, [0, 0.88, 0], 0x6d7480);
@@ -226,7 +226,7 @@ export class Fixtures {
     const geo = this.own(new THREE.BoxGeometry(WINDOW.width + 0.35, 0.2, 0.05));
     const rng = mulberry32(12);
     const wood = surfaceMaterial('wood');
-    for (const w of WINDOWS) {
+    for (const w of this.map.windows) {
       const list: THREE.Mesh[] = [];
       for (let i = 0; i < BOARDS; i++) {
         const m = new THREE.Mesh(geo, wood);

@@ -3,7 +3,7 @@ import type { NavGraph } from '../ai/navgraph';
 import { Character } from '../engine/characters';
 import { clamp, dist, dist2D, yawTo, type Rng, type Vec3 } from '../engine/math';
 import type { InputFrame } from '../input/input';
-import { BUNKER_SPAWN, CRATE_SPOT, PERK_SPOTS, UPGRADE_SPOT, WALL_BUYS, WINDOWS, type FixtureSpot } from '../maps/bunker';
+import type { FixtureSpot, ZombiesMap } from '../maps/compound';
 import {
   ammoCost, CRATE_COST, MysteryCrate, PERKS, perkHealth, perkMods, POINTS, UPGRADE_COST, WALL_COST, Wallet, type PerkId,
 } from '../modes/economy';
@@ -36,7 +36,7 @@ interface Walker {
 
 const infront = (s: FixtureSpot, d: number): Vec3 => ({ x: s.x + Math.sin(s.yaw) * d, y: 0, z: s.z + Math.cos(s.yaw) * d });
 
-/** Der Bunker: endless rounds of the dead. */
+/** Endless rounds of the dead. */
 export class ZombiesSession extends Session implements ZombieEnv {
   readonly world: CollisionWorld;
   readonly nav: NavGraph;
@@ -46,8 +46,8 @@ export class ZombiesSession extends Session implements ZombieEnv {
   readonly wallet = new Wallet();
   readonly crate = new MysteryCrate();
   readonly perks = new Set<PerkId>();
-  readonly barriers: Barrier[] = WINDOWS.map((w) => ({ x: w.x, z: w.z, nx: w.nx, nz: w.nz, boards: BOARDS, climber: null }));
-  private readonly fixtures = new Fixtures();
+  readonly barriers: Barrier[];
+  private readonly fixtures: Fixtures;
   private readonly stations: Station[];
   private walkers: Walker[] = [];
   private zombies: Zombie[] = [];
@@ -61,8 +61,10 @@ export class ZombiesSession extends Session implements ZombieEnv {
   kills = 0;
   headshots = 0;
 
-  constructor(ctx: GameContext) {
+  constructor(ctx: GameContext, private readonly map: ZombiesMap) {
     super(ctx);
+    this.barriers = map.windows.map((w) => ({ x: w.x, z: w.z, nx: w.nx, nz: w.nz, boards: BOARDS, climber: null }));
+    this.fixtures = new Fixtures(map);
     this.world = ctx.stage.world;
     this.nav = ctx.stage.nav;
     this.rng = ctx.rng;
@@ -75,12 +77,12 @@ export class ZombiesSession extends Session implements ZombieEnv {
 
     const p = this.player;
     p.weapons = [new Weapon('usp45')];
-    p.place(BUNKER_SPAWN, BUNKER_SPAWN.yaw);
+    p.place(map.spawn, map.spawn.yaw);
     p.weapon.raise();
     this.equipped();
     ctx.hud.zombies.perks.replaceChildren();
     ctx.hud.zombies.round.text('');
-    ctx.hud.banner('DER BUNKER', 'HOLD THE WINDOWS', 'danger', 3.4);
+    ctx.hud.banner(map.name.toUpperCase(), 'HOLD THE WINDOWS', 'danger', 3.4);
   }
 
   override dispose(): void {
@@ -185,7 +187,7 @@ export class ZombiesSession extends Session implements ZombieEnv {
     separate(this.zombies, dt, this.world);
     if (this.walkers.some((w) => w.z.deadFor > CORPSE_TIME)) this.bury();
 
-    if (this.crate.update(dt)) audio.play('buy', infront(CRATE_SPOT, 0), 1);
+    if (this.crate.update(dt)) audio.play('buy', infront(this.map.crate, 0), 1);
     this.groan -= dt;
     if (this.groan <= 0 && alive > 0) {
       this.groan = clamp(4.5 - alive * 0.18, 0.9, 4) * (0.6 + this.rng() * 0.8);
@@ -276,7 +278,7 @@ export class ZombiesSession extends Session implements ZombieEnv {
     const { audio, fx } = this.ctx;
     const list: Station[] = [];
 
-    for (const w of WALL_BUYS) {
+    for (const w of this.map.wallBuys) {
       const id = w.weapon;
       list.push({
         pos: infront(w, 0),
@@ -296,7 +298,7 @@ export class ZombiesSession extends Session implements ZombieEnv {
       });
     }
 
-    for (const s of PERK_SPOTS) {
+    for (const s of this.map.perks) {
       const perk = PERKS[s.perk];
       list.push({
         pos: infront(s, 0.45),
@@ -319,7 +321,7 @@ export class ZombiesSession extends Session implements ZombieEnv {
     }
 
     list.push({
-      pos: infront(CRATE_SPOT, 0.45),
+      pos: infront(this.map.crate, 0.45),
       label: () =>
         this.crate.state === 'idle'
           ? { text: 'Mystery crate', cost: CRATE_COST }
@@ -333,13 +335,13 @@ export class ZombiesSession extends Session implements ZombieEnv {
           this.give(prize);
         } else if (this.crate.open(this.wallet, p.held, this.rng)) {
           this.ctx.hud.popup(`-${CRATE_COST}`, 'spend');
-          audio.play('crate', { ...CRATE_SPOT, y: 1 }, 1.4);
+          audio.play('crate', { ...this.map.crate, y: 1 }, 1.4);
         }
       },
     });
 
     list.push({
-      pos: infront(UPGRADE_SPOT, 0.55),
+      pos: infront(this.map.upgrade, 0.55),
       label: () => (p.weapon.upgraded ? null : { text: `Overcharge ${p.weapon.def.name}`, cost: UPGRADE_COST }),
       use: () => {
         this.charge(UPGRADE_COST);
@@ -348,7 +350,7 @@ export class ZombiesSession extends Session implements ZombieEnv {
         this.ctx.view.equip(p.weapon);
         this.fixtures.charge();
         audio.play('upgrade');
-        fx.burst({ x: UPGRADE_SPOT.x, y: 1.4, z: UPGRADE_SPOT.z }, TRACER_COLORS[p.weapon.id]);
+        fx.burst({ x: this.map.upgrade.x, y: 1.4, z: this.map.upgrade.z }, TRACER_COLORS[p.weapon.id]);
         this.ctx.hud.banner(p.weapon.def.name, 'OVERCHARGED', 'gold');
       },
     });

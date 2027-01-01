@@ -1,9 +1,10 @@
 export type ArenaRules = 'tdm' | 'ffa';
-export type Streak = 'uav' | 'airstrike';
+export type Streak = 'uav' | 'airstrike' | 'gunship';
 
 export const STREAKS: readonly { kills: number; streak: Streak; name: string }[] = [
   { kills: 3, streak: 'uav', name: 'UAV Radar Sweep' },
   { kills: 5, streak: 'airstrike', name: 'Precision Airstrike' },
+  { kills: 7, streak: 'gunship', name: 'Gunship Support' },
 ];
 
 export const RULES: Record<ArenaRules, { scoreLimit: number; timeLimit: number }> = {

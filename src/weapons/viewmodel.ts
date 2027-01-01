@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp, smoothstep, Spring } from '../engine/math';
 import { paint } from '../engine/textures';
+import type { CamoId } from './camos';
 import type { WeaponId } from './defs';
-import { buildWeapon, type Joint, type WeaponModel } from './models';
+import { buildWeapon, paintWeapon, type Joint, type WeaponModel } from './models';
 import type { Weapon } from './weapon';
 
 export interface ViewState {
@@ -31,6 +32,7 @@ export class Viewmodel {
   private readonly holder = new THREE.Group();
   private readonly models = new Map<string, WeaponModel>();
   private model: WeaponModel | null = null;
+  private camo: CamoId = 'factory';
   private readonly kickZ = new Spring(210, 21);
   private readonly kickPitch = new Spring(190, 17);
   private readonly kickRoll = new Spring(170, 15);
@@ -97,11 +99,18 @@ export class Viewmodel {
     let m = this.models.get(key);
     if (!m) {
       m = buildWeapon(id, true, upgraded);
+      if (!upgraded) paintWeapon(m, this.camo);
       m.root.visible = false;
       this.holder.add(m.root);
       this.models.set(key, m);
     }
     return m;
+  }
+
+  /** Repaints every gun in hand. An overcharged gun keeps the Overcharger's finish. */
+  setCamo(camo: CamoId): void {
+    this.camo = camo;
+    for (const [key, m] of this.models) if (!key.endsWith('+')) paintWeapon(m, camo);
   }
 
   /** Builds weapons ahead of use, so the first swap does not hitch. */

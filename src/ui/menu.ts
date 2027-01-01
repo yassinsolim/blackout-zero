@@ -1,7 +1,8 @@
 import { DIFFICULTY, type Difficulty } from '../ai/utility';
 import type { Settings } from '../engine/settings';
 import type { SessionResult } from '../game/session';
-import type { StageId } from '../maps/stage';
+import { MAPS, type StageId } from '../maps';
+import { CAMO_ORDER, CAMOS } from '../weapons/camos';
 import { activePad, PAD } from '../input/gamepad';
 
 export interface MenuActions {
@@ -66,6 +67,7 @@ export class Menu {
       seg.replaceChildren(
         ...options.map(([value, text]) => {
           const b = h('button', '', text);
+          b.dataset[key] = String(value);
           b.setAttribute('aria-pressed', String(this.settings[key] === value));
           b.onclick = () => {
             this.settings[key] = value;
@@ -98,6 +100,10 @@ export class Menu {
     return h('div', 'opt', caption, input);
   }
 
+  private camos(): HTMLElement {
+    return this.segment('WEAPON CAMO', 'camo', CAMO_ORDER.map((id) => [id, CAMOS[id].label] as const));
+  }
+
   private options(): HTMLElement {
     return h(
       'div', 'opts',
@@ -111,8 +117,9 @@ export class Menu {
   }
 
   main(): void {
-    const mode = (id: StageId, cls: string, title: string, text: string): HTMLElement => {
-      const b = h('button', `mode ${cls}`, h('h2', '', title), h('p', '', text));
+    const mode = (id: StageId): HTMLElement => {
+      const { title, blurb, kind } = MAPS[id];
+      const b = h('button', kind === 'zombies' ? 'mode red' : 'mode', h('h2', '', title), h('p', '', blurb));
       b.dataset.play = id;
       b.onclick = () => this.act.play(id);
       return b;
@@ -126,12 +133,12 @@ export class Menu {
       h(
         'div', 'screen', logo, h('div', 'tag', 'TACTICAL ARENA  //  ZOMBIES SURVIVAL'),
         h('div', 'modes',
-          mode('killhouse', '', 'KILLHOUSE ARENA', 'Three lanes, a catwalk and a squad of tactical bots. Chain kills for a UAV and an airstrike.'),
-          mode('bunker', 'red', 'DER BUNKER', 'Hold the bunker against the dead. Earn points, buy guns, roll the crate, upgrade everything.'),
+          ...(Object.keys(MAPS) as StageId[]).map(mode),
         ),
         h('div', 'opts',
           this.segment('ARENA RULES', 'rules', [['tdm', '6v6 Team Deathmatch'], ['ffa', 'Free-For-All']]),
           this.segment('BOT SKILL', 'difficulty', diffs),
+          this.camos(),
         ),
         h('div', 'actions', this.button('Settings', () => this.options_()), this.button('Fullscreen', () => this.act.fullscreen())),
         keys,
@@ -150,7 +157,7 @@ export class Menu {
   paused(): void {
     this.show(
       h(
-        'div', 'screen', h('h1', '', 'PAUSED'), this.options(),
+        'div', 'screen', h('h1', '', 'PAUSED'), this.camos(), this.options(),
         h('div', 'actions',
           this.button('Resume', () => this.act.resume(), true),
           this.button('Restart', () => this.act.restart()),
