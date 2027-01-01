@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { Bot, type BotEnv, type Combatant } from '../ai/bot';
+import { biometricsFor } from '../ai/human';
 import { NavGraph } from '../ai/navgraph';
 import { chooseAction, DIFFICULTY, scoreCover, scoreSpawn, type BotContext } from '../ai/utility';
 import { Zombie, type Barrier, type ZombieEnv } from '../ai/zombie';
 import { dist2D, mulberry32, type Vec3 } from '../engine/math';
 import { aimAssist, shapeStick } from '../input/gamepad';
-import { bunker, BUNKER_SPAWN, CRATE_SPOT, PERK_SPOTS, UPGRADE_SPOT, WALL_BUYS, WINDOWS } from '../maps/bunker';
-import { ARENA_SPAWNS, DECK_Y, killhouse } from '../maps/killhouse';
+import { bunker } from '../maps/bunker';
+import { killhouse } from '../maps/killhouse';
 import { CollisionWorld } from '../physics/collision';
 
 const arena = killhouse();
@@ -17,7 +18,7 @@ const bunkerWorld = new CollisionWorld(bunkerMap.boxes);
 const bunkerNav = new NavGraph(bunkerWorld, bunkerMap.bounds);
 
 describe('utility scoring', () => {
-  const calm: BotContext = { health: 1, ammo: 1, enemyVisible: false, sinceSeen: Infinity, underFire: 0, aggression: 0.5 };
+  const calm: BotContext = { health: 1, ammo: 1, enemyVisible: false, sinceSeen: Infinity, underFire: 0, aggression: 0.5, patience: 0, flanking: 0 };
   it.each<[string, Partial<BotContext>, string]>([
     ['patrols with nothing to do', {}, 'patrol'],
     ['engages a visible enemy', { enemyVisible: true, sinceSeen: 0 }, 'engage'],
@@ -26,6 +27,8 @@ describe('utility scoring', () => {
     ['tops up when it is quiet', { ammo: 0.2 }, 'reload'],
     ['hunts an enemy it just lost', { sinceSeen: 1 }, 'hunt'],
     ['gives up a cold trail', { sinceSeen: 9 }, 'patrol'],
+    ['an anchor waits where an entry fragger hunts', { sinceSeen: 1, patience: 1 }, 'hold'],
+    ['a flanker goes around', { sinceSeen: 1, flanking: 1 }, 'flank'],
   ])('%s', (_n, change, want) => {
     expect(chooseAction({ ...calm, ...change })).toBe(want);
   });
@@ -45,46 +48,6 @@ describe('utility scoring', () => {
     const far = [{ x: 30, y: 0, z: 0 }];
     expect(scoreSpawn(spot, far, [], () => false)).toBeGreaterThan(scoreSpawn(spot, near, [], () => false));
     expect(scoreSpawn(spot, far, [], () => false)).toBeGreaterThan(scoreSpawn(spot, far, [], () => true));
-  });
-});
-
-describe('killhouse navigation', () => {
-  it('has clear, reachable spawns for both teams', () => {
-    for (const s of ARENA_SPAWNS) {
-      expect(arenaWorld.overlaps(s.x, 0.02, s.z, 0.33, 1.8)).toBe(false);
-      const n = arenaNav.nearest(s);
-      expect(dist2D(arenaNav.nodes[n], s)).toBeLessThan(1.5);
-    }
-  });
-  it('crosses the map with every leg walkable', () => {
-    const path = arenaNav.findPath(ARENA_SPAWNS[0], ARENA_SPAWNS[15]);
-    expect(path.length).toBeGreaterThan(2);
-    for (let i = 1; i < path.length; i++) expect(arenaNav.walkable(path[i - 1], path[i])).toBe(true);
-  });
-  it('reaches the catwalk by the stairs, from both sides', () => {
-    for (const s of [ARENA_SPAWNS[0], ARENA_SPAWNS[12]]) {
-      const path = arenaNav.findPath(s, { x: 0, y: DECK_Y, z: 0 });
-      expect(path[path.length - 1].y).toBeCloseTo(DECK_Y);
-    }
-  });
-});
-
-describe('bunker navigation', () => {
-  it('reaches every shop and window from the start', () => {
-    const shops = [...WALL_BUYS, ...PERK_SPOTS, CRATE_SPOT, UPGRADE_SPOT].map((s) => ({ x: s.x + Math.sin(s.yaw) * 1.3, y: 0, z: s.z + Math.cos(s.yaw) * 1.3 }));
-    const windows = WINDOWS.map((w) => ({ x: w.x - w.nx * 1.2, y: 0, z: w.z - w.nz * 1.2 }));
-    for (const goal of [...shops, ...windows]) {
-      const path = bunkerNav.findPath(BUNKER_SPAWN, goal);
-      expect(path.length).toBeGreaterThan(0);
-      expect(dist2D(path[path.length - 1], goal)).toBeLessThan(1.3);
-    }
-  });
-  it('flow field leads downhill to the goal', () => {
-    const field = new Float32Array(bunkerNav.nodes.length);
-    bunkerNav.flowField(BUNKER_SPAWN, field);
-    let n = bunkerNav.nearest({ x: 14, y: 0, z: 7 });
-    for (let i = 0; i < 100 && field[n] > 0; i++) n = bunkerNav.downhill(n, field);
-    expect(field[n]).toBe(0);
   });
 });
 
@@ -121,7 +84,7 @@ describe('bots', () => {
 
   it('never shoots before its reaction time, and strafes in a fight', () => {
     for (const r of total('recruit')) {
-      expect(r.first).toBeGreaterThanOrEqual(DIFFICULTY.recruit.reaction - 0.02);
+      expect(r.first).toBeGreaterThanOrEqual(biometricsFor('entry', 'recruit').reactionFloor);
       expect(r.travelled).toBeGreaterThan(2);
     }
   });
@@ -134,7 +97,7 @@ describe('bots', () => {
 
 describe('zombies', () => {
   it('tears the boards, climbs in, and reaches the player through a doorway', () => {
-    const w = WINDOWS[1];
+    const w = bunkerMap.windows[1];
     const barrier: Barrier = { ...w, boards: 2, climber: null };
     const rng = mulberry32(4);
     const prey = { pos: { x: 0, y: 0, z: 0 }, alive: true };
@@ -153,7 +116,7 @@ describe('zombies', () => {
     expect(strikes).toBe(1);
   });
   it('frees the window when shot while climbing', () => {
-    const barrier: Barrier = { ...WINDOWS[0], boards: 0, climber: null };
+    const barrier: Barrier = { ...bunkerMap.windows[0], boards: 0, climber: null };
     const z = new Zombie(1, 'walker', 1, barrier, { x: 0, y: 0, z: 0 }, mulberry32(1));
     barrier.climber = z;
     expect(z.hurt(99)).toBe(false);

@@ -1,29 +1,18 @@
-import { BLOCK_MOVE } from '../physics/collision';
-import { BoxList, type MapData, type SpawnPoint } from './types';
-
-export const DECK_Y = 2.8;
-
-export interface ContainerSpot {
-  x: number;
-  z: number;
-  /** Long axis along x. */
-  alongX: boolean;
-  tint: number;
-}
+import { addContainers, addPerimeter, addRail, DECK_Y, type ContainerSpot } from './containers';
+import { BoxList, type ArenaMap, type SpawnPoint } from './types';
 
 const C = { rust: 0xa8452c, blue: 0x2f5d86, green: 0x4d6b4a, sand: 0xb69a63, grey: 0x7f878c };
-export const CONTAINER = { length: 6, width: 2.4, height: 2.6 };
 
 /** One half of the yard; the other half is this one turned 180 degrees, so both teams get the same map. */
 const HALF_CONTAINERS: readonly ContainerSpot[] = [
-  { x: -13, z: -6, alongX: true, tint: C.blue },
-  { x: -2, z: -6, alongX: true, tint: C.rust },
-  { x: 9.5, z: -6, alongX: true, tint: C.sand },
-  { x: -5, z: -13.9, alongX: false, tint: C.green },
-  { x: 12.5, z: -15.6, alongX: true, tint: C.grey },
+  { x: -13, z: -6, yaw: 0, tint: C.blue },
+  { x: -2, z: -6, yaw: 0, tint: C.rust },
+  { x: 9.5, z: -6, yaw: 0, tint: C.sand },
+  { x: -5, z: -13.9, yaw: -Math.PI / 2, tint: C.green },
+  { x: 12.5, z: -15.6, yaw: 0, tint: C.grey },
 ];
 
-export const CONTAINERS: readonly ContainerSpot[] = [
+const CONTAINERS: readonly ContainerSpot[] = [
   ...HALF_CONTAINERS,
   ...HALF_CONTAINERS.map((c, i) => ({
     ...c,
@@ -33,7 +22,7 @@ export const CONTAINERS: readonly ContainerSpot[] = [
   })),
 ];
 
-export const FLOODLIGHTS = [
+const FLOODLIGHTS = [
   { x: -22.4, z: -16.4 },
   { x: 22.4, z: -16.4 },
   { x: -22.4, z: 16.4 },
@@ -50,22 +39,12 @@ export const ARENA_SPAWNS: readonly SpawnPoint[] = [-1, 1].flatMap((side) =>
   })),
 );
 
-export function killhouse(): MapData {
+export function killhouse(): ArenaMap {
   const b = new BoxList();
   b.add('asphalt', 0, -1, 0, 50, 1, 36);
 
-  // Perimeter, with an unseen wall above it so nobody jumps out.
-  for (const s of [-1, 1]) {
-    b.add('concrete', 0, 0, s * 17.5, 50, 4.2, 1, 0xd8d4cc);
-    b.add('concrete', s * 24.5, 0, 0, 1, 4.2, 34, 0xd8d4cc);
-    b.add('none', 0, 4.2, s * 17.5, 50, 6, 1, 0, BLOCK_MOVE);
-    b.add('none', s * 24.5, 4.2, 0, 1, 6, 34, 0, BLOCK_MOVE);
-  }
-
-  for (const c of CONTAINERS) {
-    const { length: l, width: w, height: h } = CONTAINER;
-    b.add('container', c.x, 0, c.z, c.alongX ? l : w, h, c.alongX ? w : l, c.tint);
-  }
+  addPerimeter(b, 48, 34, 0xd8d4cc);
+  addContainers(b, CONTAINERS);
 
   // Catwalk over the centre lane. Rails stop people, not bullets.
   b.add('tread', 0, DECK_Y - 0.14, 0, 2.4, 0.14, 18.4);
@@ -75,13 +54,10 @@ export function killhouse(): MapData {
       const top = DECK_Y - (i + 1) * 0.35;
       b.add('tread', s * (1.45 + i * 0.5), 0, -s * 8.4, 0.5, top, 1.6);
     }
-    const rail = (x: number, z: number, w: number, d: number): void => {
-      b.add('none', x, DECK_Y, z, w, 1.05, d, 0, BLOCK_MOVE);
-    };
-    rail(0, s * 9.2, 2.4, 0.08);
-    rail(s * 1.2, -s * 7.4, 0.08, 0.4);
-    rail(s * 1.2, 0, 0.08, 9.6);
-    rail(s * 1.2, s * 8.2, 0.08, 2);
+    addRail(b, 0, s * 9.2, 2.4, 0.08);
+    addRail(b, s * 1.2, -s * 7.4, 0.08, 0.4);
+    addRail(b, s * 1.2, 0, 0.08, 9.6);
+    addRail(b, s * 1.2, s * 8.2, 0.08, 2);
     // Supports
     for (const x of [-1.05, 1.05]) b.add('steel', x, 0, s * 4, 0.18, DECK_Y - 0.14, 0.18, 0x5b6166);
   }
@@ -117,5 +93,20 @@ export function killhouse(): MapData {
     at('concrete', 18.6, -7.4, 0.5, 2.6, 3.4, 0xcfcac0);
   });
 
-  return { name: 'Killhouse', boxes: b.boxes, bounds: { minX: -24, maxX: 24, minZ: -17, maxZ: 17 } };
+  return {
+    kind: 'arena',
+    name: 'Killhouse',
+    boxes: b.boxes,
+    turned: b.turnedBoxes,
+    bounds: { minX: -24, maxX: 24, minZ: -17, maxZ: 17 },
+    spawns: ARENA_SPAWNS,
+    containers: CONTAINERS,
+    floodlights: FLOODLIGHTS,
+    signs: [
+      { text: 'LANE A', sub: 'LIVE FIRE // NORTH', x: -19, z: -16.97, yaw: 0 },
+      { text: 'LANE C', sub: 'LIVE FIRE // SOUTH', x: 19, z: 16.97, yaw: Math.PI },
+      { text: 'WEST YARD', sub: 'STAGING 01', x: -23.97, z: 0, yaw: Math.PI / 2 },
+      { text: 'EAST YARD', sub: 'STAGING 02', x: 23.97, z: 0, yaw: -Math.PI / 2 },
+    ],
+  };
 }

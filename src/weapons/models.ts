@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GeoBatch } from '../engine/geo';
 import { mulberry32 } from '../engine/math';
 import { paint } from '../engine/textures';
+import { camoMaterials } from './camoMaterials';
+import type { CamoId } from './camos';
 import type { WeaponId } from './defs';
 
 type V3 = readonly [number, number, number];
@@ -98,6 +100,34 @@ function materials(upgraded: boolean): Record<Finish, THREE.Material> {
   return upgradedFinishes;
 }
 
+/** Repeats per metre of the camo patterns. */
+const PATTERN_SCALE = 7;
+
+/** Box projection in metres, so a camo has the same grain on a bolt and on a stock. */
+function patternUv(geo: THREE.BufferGeometry): THREE.BufferAttribute {
+  const { position: p, normal: n } = geo.attributes;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const nx = Math.abs(n.getX(i));
+    const ny = Math.abs(n.getY(i));
+    const nz = Math.abs(n.getZ(i));
+    const front = nz > nx && nz > ny;
+    uv[i * 2] = (front ? p.getX(i) : p.getZ(i)) * PATTERN_SCALE;
+    uv[i * 2 + 1] = (!front && ny > nx ? p.getX(i) : p.getY(i)) * PATTERN_SCALE;
+  }
+  return new THREE.BufferAttribute(uv, 2);
+}
+
+/** Puts a camo on a built gun. Hands, sights and glowing parts keep their own look. */
+export function paintWeapon(model: WeaponModel, camo: CamoId): void {
+  const mats = camo === 'factory' ? materials(false) : camoMaterials(camo);
+  model.root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const { finish } = o.userData;
+    if (finish === 'metal' || finish === 'polymer') o.material = mats[finish as 'metal' | 'polymer'];
+  });
+}
+
 class Kit {
   private readonly batches = new Map<Joint, Map<Finish, GeoBatch>>();
   readonly pivots = new Map<Joint, V3>();
@@ -162,7 +192,9 @@ class Kit {
       g.userData.rest = g.position.clone();
       for (const [finish, batch] of set) {
         const geo = batch.build().translate(-pivot[0], -pivot[1], -pivot[2]);
+        geo.setAttribute('uv1', patternUv(geo));
         const mesh = new THREE.Mesh(geo, mats[finish]);
+        mesh.userData.finish = finish;
         mesh.frustumCulled = false;
         g.add(mesh);
       }

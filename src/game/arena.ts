@@ -1,23 +1,26 @@
 import * as THREE from 'three';
 import { Bot, type BotEnv, type Combatant } from '../ai/bot';
+import type { Personality } from '../ai/human';
 import type { NavGraph } from '../ai/navgraph';
 import { DIFFICULTY, scoreSpawn } from '../ai/utility';
 import { Character } from '../engine/characters';
 import { GeoBatch } from '../engine/geo';
 import { clamp, dirFromAngles, dist, yawTo, type Rng, type Vec3 } from '../engine/math';
 import type { InputFrame } from '../input/input';
-import { ARENA_SPAWNS } from '../maps/killhouse';
-import type { SpawnPoint } from '../maps/types';
+import type { ArenaMap, SpawnPoint } from '../maps/types';
+import { Gunship, roundDamage, type Round } from '../modes/gunship';
 import { Match, STREAKS, StreakTracker, type ArenaRules } from '../modes/tdm';
 import { makeHit, type CollisionWorld, type HitZone, type Target } from '../physics/collision';
 import { Minimap, type Blip } from '../ui/minimap';
 import { shotDamage } from '../weapons/ballistics';
 import { WEAPON_ORDER, type WeaponId } from '../weapons/defs';
 import { Weapon } from '../weapons/weapon';
+import { GunshipView } from './gunshipView';
 import { Session, type GameContext } from './session';
 
 const NAMES = ['Rook', 'Vandal', 'Sable', 'Mercer', 'Kestrel', 'Dagger', 'Halcyon', 'Brandt', 'Onyx', 'Wraith', 'Tully'];
 const LOADOUTS: readonly WeaponId[] = ['m416', 'vx7', 'm416', 'm870', 'ax50', 'vx7'];
+const PEOPLE: readonly Personality[] = ['entry', 'anchor', 'flanker'];
 const RESPAWN = 3;
 const UAV_TIME = 24;
 const UAV_SWEEP = 2;
@@ -47,7 +50,7 @@ function buildJet(): THREE.Mesh {
   return mesh;
 }
 
-/** Killhouse: team deathmatch or free-for-all against bots. */
+/** Team deathmatch or free-for-all against bots. */
 export class ArenaSession extends Session implements BotEnv {
   readonly world: CollisionWorld;
   readonly nav: NavGraph;
@@ -67,12 +70,15 @@ export class ArenaSession extends Session implements BotEnv {
   private readonly jetDir: Vec3 = { x: 0, y: 0, z: -1 };
   private readonly jetAim: Vec3 = { x: 0, y: 0, z: 0 };
   private jetAt = -99;
+  private readonly gunship: Gunship;
+  private readonly gunshipView = new GunshipView();
+  private droneIn = 0;
   private respawnIn = 0;
   private lookTimer = 0;
   private readonly aim: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly probe = makeHit();
 
-  constructor(ctx: GameContext, readonly rules: ArenaRules) {
+  constructor(ctx: GameContext, private readonly map: ArenaMap, readonly rules: ArenaRules) {
     super(ctx);
     this.world = ctx.stage.world;
     this.nav = ctx.stage.nav;
@@ -82,7 +88,7 @@ export class ArenaSession extends Session implements BotEnv {
     for (let i = 0; i < count; i++) {
       const id = i + 1;
       const team = teams ? (i < 5 ? 0 : 1) : id;
-      const bot = new Bot(id, NAMES[i], team, ctx.settings.difficulty, LOADOUTS[i % LOADOUTS.length]);
+      const bot = new Bot(id, NAMES[i], team, ctx.settings.difficulty, LOADOUTS[i % LOADOUTS.length], PEOPLE[i % PEOPLE.length]);
       this.bots.push(bot);
       const body = new Character(team === 0 ? 'ally' : 'enemy');
       this.bodies.set(id, body);
@@ -92,13 +98,14 @@ export class ArenaSession extends Session implements BotEnv {
     for (const c of this.everyone) this.foes.set(c.id, this.everyone.filter((o) => o.team !== c.team));
     this.match = new Match(rules, this.everyone.map(({ id, name, team }) => ({ id, name, team, kills: 0, deaths: 0 })));
 
-    this.dynamic.add(this.jet);
-    this.minimap = new Minimap(ctx.hud.mapCanvas, ctx.stage.map);
+    this.gunship = new Gunship(this.world, this.rng);
+    this.dynamic.add(this.jet, this.gunshipView.group);
+    this.minimap = new Minimap(ctx.hud.mapCanvas, map);
 
     const used = [0, 0];
     for (const c of this.everyone) {
       const side = teams ? c.team : c.id % 2;
-      const own = ARENA_SPAWNS.filter((s) => s.team === side);
+      const own = this.map.spawns.filter((s) => s.team === side);
       this.place(c, own[(3 + used[side]++) % own.length]);
     }
     ctx.hud.banner(teams ? 'TEAM DEATHMATCH' : 'FREE-FOR-ALL', `FIRST TO ${this.match.limit} KILLS`, 'info', 3.4);
@@ -108,6 +115,7 @@ export class ArenaSession extends Session implements BotEnv {
     for (const b of this.bodies.values()) b.dispose();
     this.jet.geometry.dispose();
     (this.jet.material as THREE.Material).dispose();
+    this.gunshipView.dispose();
     super.dispose();
   }
 
@@ -169,6 +177,9 @@ export class ArenaSession extends Session implements BotEnv {
     if (streak === 'uav') {
       this.uavLeft = UAV_TIME;
       hud.banner('UAV ONLINE', 'ENEMY POSITIONS ON RADAR', 'gold');
+    } else if (streak === 'gunship') {
+      this.gunship.call(this.player.pos);
+      hud.banner('GUNSHIP ON STATION', 'STAY CLEAR OF THE LIGHT', 'gold');
     } else {
       this.callAirstrike();
       hud.banner('AIRSTRIKE INBOUND', 'DANGER CLOSE', 'danger');
@@ -184,6 +195,7 @@ export class ArenaSession extends Session implements BotEnv {
     if (!this.player.alive && (this.respawnIn -= dt) <= 0) this.place(this.player, this.pickSpawn(this.player));
     this.updateUav(dt);
     while (this.bombs.length && this.bombs[0].at <= this.time) this.detonate(this.bombs.shift()!);
+    this.gunship.update(dt, this.foes.get(this.player.id)!, this.cannonFire, this.cannonHit);
     if (this.match.ended) this.finish();
   }
 
@@ -208,6 +220,12 @@ export class ArenaSession extends Session implements BotEnv {
       this.jet.position.set(this.jetAim.x + this.jetDir.x * d, 24, this.jetAim.z + this.jetDir.z * d);
     }
 
+    if (this.gunship.active && (this.droneIn -= dt) <= 0) {
+      this.droneIn = 2.6;
+      this.ctx.audio.play('gunship', this.gunship.pos, 2.4);
+    }
+    this.gunshipView.update(this.gunship, this.time);
+
     this.drawRadar();
     const { arena } = hud;
     const mine = this.match.score(this.player.team);
@@ -219,7 +237,10 @@ export class ArenaSession extends Session implements BotEnv {
     const left = Math.ceil(this.match.timeLeft);
     arena.clock.text(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
     arena.limit.text(`TO ${this.match.limit}`);
-    STREAKS.forEach((s, i) => arena.streaks[i].classList.toggle('ready', this.streaks.banked.includes(s.streak)));
+    STREAKS.forEach((s, i) => {
+      arena.streaks[i].classList.toggle('ready', this.streaks.banked.includes(s.streak));
+      arena.streaks[i].classList.toggle('active', (s.streak === 'uav' && this.uavLeft > 0) || (s.streak === 'gunship' && this.gunship.active));
+    });
     hud.scoreboard(input.scoreboard ? this.match.ranking() : null, this.rules === 'tdm', [this.match.score(0), this.match.score(1)]);
     hud.prompt(this.player.alive || this.result ? null : `RESPAWNING IN ${Math.max(1, Math.ceil(this.respawnIn))}`);
 
@@ -251,7 +272,7 @@ export class ArenaSession extends Session implements BotEnv {
     const living = this.everyone.filter((o) => o.alive && o !== c);
     const enemies = living.filter((o) => o.team !== c.team).map((o) => o.pos);
     const allies = living.filter((o) => o.team === c.team).map((o) => o.pos);
-    let best: SpawnPoint = ARENA_SPAWNS[0];
+    let best: SpawnPoint = this.map.spawns[0];
     let bestScore = -Infinity;
     const consider = (s: SpawnPoint): void => {
       if (living.some((o) => dist(o.pos, s) < 1.3)) return;
@@ -261,7 +282,7 @@ export class ArenaSession extends Session implements BotEnv {
       bestScore = score;
       best = s;
     };
-    for (const s of ARENA_SPAWNS) consider(s);
+    for (const s of this.map.spawns) consider(s);
     if (this.rules === 'ffa') {
       for (let i = 0; i < 24; i++) {
         const id = Math.floor(this.rng() * this.nav.nodes.length);
@@ -275,7 +296,8 @@ export class ArenaSession extends Session implements BotEnv {
   /** Returns true when the bot dies. */
   private hurtBot(bot: Bot, damage: number, by: Combatant, weapon: string, head: boolean, streak = true): boolean {
     if (!bot.alive) return false;
-    bot.hurt(damage, by);
+    // Bombs and cannon rounds fall from the sky: they do not tell where the player is.
+    bot.hurt(damage, streak ? by : null, this.rng);
     this.bodies.get(bot.id)!.hit();
     if (bot.health > 0) return false;
     this.kill(by, bot, weapon, head, streak);
@@ -381,6 +403,28 @@ export class ArenaSession extends Session implements BotEnv {
     }
   }
 
+  private readonly cannonFire = (to: Round): void => {
+    const from = this.gunship.pos;
+    this.ctx.fx.tracer(from, to, 0xffc46a, true);
+    this.ctx.audio.play('autocannon', from, 2, 0.92 + Math.random() * 0.16);
+  };
+
+  private readonly cannonHit = (at: Round): void => {
+    const { fx, audio, hud } = this.ctx;
+    fx.explosion(at, 0.35);
+    audio.play('explosion', at, 0.6, 1.5 + Math.random() * 0.3);
+    this.shake(clamp(0.35 - dist(at, this.player.pos) / 45, 0, 0.3));
+    const from = { x: at.x, y: at.y + 0.6, z: at.z };
+    for (const e of this.foes.get(this.player.id)!) {
+      if (!e.alive) continue;
+      const damage = roundDamage(dist(e.pos, at), !this.world.clear(from, { x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }));
+      if (damage > 0 && this.hurtBot(e as Bot, damage, this.player, 'GUNSHIP', false, false)) {
+        hud.hit('kill', true);
+        hud.popup('+100');
+      }
+    }
+  };
+
   private finish(): void {
     const { winner, entries } = this.match;
     const me = entries.find((e) => e.id === this.player.id)!;
@@ -406,11 +450,12 @@ export class ArenaSession extends Session implements BotEnv {
       streak: this.streaks.kills,
       banked: [...this.streaks.banked],
       uav: this.uavLeft,
+      gunship: { left: this.gunship.timeLeft, fired: this.gunship.fired, ...this.gunship.pos },
       radar: this.blips.filter((b) => b.kind === 'enemy').length,
       kills: this.match.entries[0].kills,
       deaths: this.match.entries[0].deaths,
       bots: this.bots.map((b) => ({
-        id: b.id, team: b.team, alive: b.alive, action: b.action, health: b.health, x: b.pos.x, y: b.pos.y, z: b.pos.z, h: b.height,
+        id: b.id, team: b.team, personality: b.personality, alive: b.alive, action: b.action, health: b.health, x: b.pos.x, y: b.pos.y, z: b.pos.z, h: b.height,
       })),
     };
   }

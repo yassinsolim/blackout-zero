@@ -121,6 +121,13 @@ const SFX = {
     const k = Math.exp(-(((t - 1.35) / 0.55) ** 2));
     return (low(noise(r), 0.06 + k * 0.22, s, 0) * 2 + sin(240 - 60 * t, t) * 0.12) * k;
   }],
+  'autocannon': [0.5, 0.7, (t, r, s) => Math.tanh((sin(105 - 70 * Math.min(t, 0.5), t) * env(t, 0.07) + low(noise(r), 0.25, s, 0) * (env(t, 0.02) * 2 + env(t, 0.12))) * 2)],
+  // Four engines slightly out of step, faded at both ends so that passes overlap.
+  'gunship': [4, 0.5, (t, r, s) => {
+    const k = Math.sin(Math.min(1, t / 4) * Math.PI);
+    const engines = [61, 61.7, 62.9, 92].reduce((a, f) => a + saw(f * t), 0);
+    return low(engines * 0.3 + noise(r) * 0.5, 0.07, s, 0) * (0.8 + 0.2 * sin(7.5, t)) * k;
+  }],
   'uav': [0.9, 0.45, (t) => sin(1320, t) * env(t, 0.1) + sin(1320, t - 0.16) * env(t - 0.16, 0.12) * 0.6 + sin(1980, t - 0.3) * env(t - 0.3, 0.2) * 0.5],
   'streak': [0.8, 0.55, (t) => [523, 659, 784, 1047].reduce((a, f, i) => a + sin(f, t - i * 0.085) * env(t - i * 0.085, 0.14), 0)],
   'buy': [0.5, 0.5, (t, r) => click(t, 2400, 0.012, r) * 0.5 + (sin(1568, t - 0.06) + sin(2093, t - 0.06) * 0.7) * env(t - 0.06, 0.1)],

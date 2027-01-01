@@ -260,20 +260,21 @@ export class Fx {
     this.smoke.emit(p, d.x, 0.2, d.z, 0.35, headshot ? 0.3 : 0.17, 0, k, 0.03, 0.02, 2.5);
   }
 
-  explosion(p: Vec3): void {
-    for (let i = this.count(46); i > 0; i--) {
+  /** `power` 1 is a bomb; smaller for autocannon rounds. */
+  explosion(p: Vec3, power = 1): void {
+    for (let i = this.count(46 * power); i > 0; i--) {
       const a = Math.random() * 6.28;
       const s = 2 + Math.random() * 9;
       this.sparks.emit(p, Math.cos(a) * s, 1 + Math.random() * 7, Math.sin(a) * s, 0.3 + Math.random() * 0.5, 0.9 + Math.random(), 0, 2.6, 1.05 + Math.random() * 0.4, 0.3, 1.2);
     }
-    for (let i = this.count(44); i > 0; i--)
+    for (let i = this.count(44 * power); i > 0; i--)
       this.sparks.emit(p, rnd(15), 4 + Math.random() * 13, rnd(15), 0.6 + Math.random() * 0.9, 0.06, 15, 4, 2, 0.6);
-    for (let i = this.count(26); i > 0; i--) {
+    for (let i = this.count(26 * power); i > 0; i--) {
       const g = 0.07 + Math.random() * 0.1;
       this.smoke.emit(p, rnd(5), 1 + Math.random() * 5, rnd(5), 1.4 + Math.random() * 1.6, 1.3, 0, g, g, g * 1.05, 2.6);
     }
     this.blast.position.set(p.x, p.y + 1.2, p.z);
-    this.blast.intensity = 420;
+    this.blast.intensity = Math.max(this.blast.intensity, 420 * power);
     const ring = this.rings.next();
     ring.t = 0;
     ring.mesh.visible = true;

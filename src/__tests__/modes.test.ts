@@ -118,10 +118,10 @@ describe('mystery crate', () => {
 });
 
 describe('scorestreaks', () => {
-  it('UAV at three, airstrike at five, then the ladder repeats', () => {
+  it('UAV at three, airstrike at five, gunship at seven, then the ladder repeats', () => {
     const s = new StreakTracker();
-    expect(Array.from({ length: 10 }, () => s.onKill())).toEqual([
-      null, null, 'uav', null, 'airstrike', null, null, 'uav', null, 'airstrike',
+    expect(Array.from({ length: 14 }, () => s.onKill())).toEqual([
+      null, null, 'uav', null, 'airstrike', null, 'gunship', null, null, 'uav', null, 'airstrike', null, 'gunship',
     ]);
   });
   it('death resets progress but keeps what was earned', () => {

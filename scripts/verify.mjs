@@ -12,17 +12,22 @@ const shots = args.includes('--shots') ? args[args.indexOf('--shots') + 1] : 'sh
 await mkdir(shots, { recursive: true });
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
-// The bunker's machines cost more than a scripted player reliably earns, so they are checked in a second match
+// The machines cost more than a scripted player reliably earns, so they are checked in a second match
 // whose starting points are raised here, as the file is served. The build itself is untouched.
 const FUNDS = 20_000;
 let funded = false;
 let fundedFiles = 0;
+// Likewise seven kills in one life: the gunship is flown in a match where the first kill already earns it.
+let quickGunship = false;
+let quickFiles = 0;
+const quicken = (js) => js.replace(/kills:7(,streak:.gunship.)/g, (_, rest) => (quickFiles++, `kills:1${rest}`));
 const fund = (js) => js.replace(/=500(\)\{this\.points=)/g, (_, rest) => (fundedFiles++, `=${FUNDS}${rest}`));
 const server = createServer(async (req, res) => {
   const path = normalize(new URL(req.url, 'http://x').pathname).replace(/^[\\/]+/, '') || 'index.html';
   try {
     let body = await readFile(join('dist', path));
     if (funded && path.endsWith('.js')) body = fund(body.toString());
+    if (quickGunship && path.endsWith('.js')) body = quicken(body.toString());
     res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-store' }).end(body);
   } catch {
     res.writeHead(404).end();
@@ -202,7 +207,8 @@ async function steer(keys) {
   for (const k of keys) if (!held.has(k)) (held.add(k), await page.keyboard.down(k));
 }
 
-/** Movement keys that lead away from the dead inside the yard's open middle, clear of cover and machines. */
+/** Movement keys that lead away from the dead inside the yard's open middle, clear of cover and machines;
+ *  in the courtyard, around the fountain. */
 function retreat(v) {
   const near = v.game.zombies.filter((z) => z.alive && z.d < 9);
   if (!near.some((z) => z.d < 4.5)) return [];
@@ -217,7 +223,8 @@ function retreat(v) {
     const x = v.player.x + (-Math.sin(yaw) * f + Math.cos(yaw) * r) * n;
     const z = v.player.z + (-Math.cos(yaw) * f - Math.sin(yaw) * r) * n;
     let score = Math.min(...near.map((o) => Math.hypot(o.x - x, o.z - z)));
-    score -= 3 * Math.max(0, Math.hypot(x, z) - 3.1);
+    const out = Math.hypot(x, z);
+    score -= 3 * Math.max(0, v.map === 'outpost' ? Math.abs(out - 4.6) - 0.9 : out - 3.1);
     if (score > best) [best, keys] = [score, k];
   }
   return keys;
@@ -251,7 +258,7 @@ async function hunt(seconds, stop) {
     const d = (b) => Math.hypot(b.x - v.player.x, b.z - v.player.z);
     // In the bunker, prefer the dead in the same room: the walls stop bullets.
     const room = (o) => (o.x < -5 ? -1 : o.x > 5 ? 1 : 0);
-    const apart = (b) => (v.game.zombies && room(b) !== room(v.player) ? 100 : 0);
+    const apart = (b) => (v.map === 'bunker' && room(b) !== room(v.player) ? 100 : 0);
     list.sort((a, b) => d(a) + apart(a) - d(b) - apart(b));
     const t = list[0];
     const err = await aimAt(v, t.x, t.y + t.h * (v.game.zombies ? 0.9 : 0.74), t.z);
@@ -424,6 +431,124 @@ if (smoke) {
   b = await buy([[1, 1.5], [-1.5, 0], [-3.4, 0]], 'Double Tap', (v) => v.game.perks.includes('doubletap'));
   check('perk machine sells Double Tap', b?.spent === 2000);
   await shot('21-perk');
+}
+
+// --- container yard and camos ------------------------------------------------
+funded = false;
+await page.goto(url);
+await page.waitForFunction(() => window.blackout);
+await sleep(smoke ? 3000 : 800);
+await page.locator('[data-camo=gold]').click();
+check('camo picked in the menu', (await page.locator('[data-camo=gold]').getAttribute('aria-pressed')) === 'true' && (await snap()).camo === 'gold');
+await shot('22-menu-camo');
+await page.locator('[data-play=yard]').click();
+s = await until((v) => v.state === 'playing' && v.time > 1, 30_000);
+check('container yard starts', s?.map === 'yard', s && `${s.calls} draw calls, ${s.triangles} triangles`);
+const yardColours = await shot('23-yard-spawn');
+check('container yard canvas not blank', yardColours > 60, `${yardColours} colours`);
+check('bots have three personalities', new Set(s.game.bots.map((b) => b.personality)).size === 3);
+const yardBots = s.game.bots;
+await play(smoke ? 2 : 3);
+s = await snap();
+const going = s.game.bots.filter((b, i) => Math.hypot(b.x - yardBots[i].x, b.z - yardBots[i].z) > 1).length;
+check('bots move in the container yard', going >= 6, `${going} of 11`);
+
+/** Changes camo from the pause menu, as a player would, and returns to the match. */
+async function repaint(camo) {
+  await page.keyboard.press('KeyP');
+  await page.locator(`[data-camo=${camo}]`).click();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  return until((v) => v.state === 'playing' && v.camo === camo, 5000);
+}
+for (const camo of ['gold', 'carbon', 'neon', 'damascus', 'factory']) {
+  await until((v) => v.player.alive, 8000);
+  const painted = await repaint(camo);
+  await play(0.5);
+  await shot(`24-camo-${camo}`);
+  check(`${camo} camo applies during a match`, painted);
+  await sleep(1300); // browsers refuse to lock the pointer again sooner
+}
+if (!smoke) {
+  await repaint('damascus');
+  for (const [id, key] of Object.entries(names)) {
+    await until((v) => v.player.alive, 8000);
+    await page.keyboard.press(`Digit${key}`);
+    await until((v) => v.player.weapon === id && v.player.alive, 3000);
+    await play(0.9);
+    await shot(`25-damascus-${id}`);
+  }
+  await page.keyboard.press('Digit1');
+  s = await hunt(45, (v) => v.game.kills >= 3);
+  check('kills in the container yard', s.game.kills >= 1, `${s.game.kills} kills, ${s.game.deaths} deaths`);
+  await shot('26-yard-fight');
+  s = await snap();
+  check('container yard frame rate', s.fps >= 55, `${s.fps.toFixed(0)} FPS at ${s.quality} x${s.scale}, ${s.calls} calls`);
+
+  // --- gunship -----------------------------------------------------------------
+  quickGunship = true;
+  await page.goto(url);
+  await page.waitForFunction(() => window.blackout);
+  check('camo is remembered after a reload', (await snap()).camo === 'damascus');
+  await page.locator('[data-play=killhouse]').click();
+  await until((v) => v.state === 'playing' && v.time > 1, 30_000);
+  s = await hunt(120, (v) => v.game.banked.includes('gunship'));
+  check('gunship earned, threshold lowered by this script', quickFiles === 1 && s.game.banked.includes('gunship'), `${s.game.kills} kills`);
+  await until((v) => v.player.alive, 8000);
+  const before = (await snap()).game.kills;
+  await page.keyboard.press('KeyQ');
+  const called = await until((v) => v.game.gunship.left > 0, 3000);
+  check('gunship arrives for 15 seconds', called?.game.gunship.left > 14, called && `${called.game.gunship.left.toFixed(1)} s left`);
+  await until((v) => v.game.gunship.fired >= 4, 9000);
+  for (let i = 0; i < 12; i++) {
+    const v = await snap();
+    await aimAt(v, v.game.gunship.x, v.game.gunship.y - 5, v.game.gunship.z);
+    await sleep(40);
+  }
+  await shot('27-gunship');
+  let rate = Infinity;
+  while ((s = await snap()).game.gunship.left > 0) {
+    rate = Math.min(rate, s.fps);
+    await sleep(200);
+  }
+  const stayed = s.time - called.time;
+  check('gunship leaves on time', stayed > 14 && stayed < 16, `${stayed.toFixed(1)} s`);
+  check('gunship fires and kills', s.game.gunship.fired > 10 && s.game.kills > before, `${s.game.gunship.fired} rounds, ${s.game.kills - before} kills without the player shooting`);
+  check('frame rate under the gunship', rate >= 55, `lowest ${rate.toFixed(0)} FPS`);
+  quickGunship = false;
+}
+
+// --- outpost courtyard ---------------------------------------------------------
+await page.goto(url);
+await page.waitForFunction(() => window.blackout);
+await page.locator('[data-play=outpost]').click();
+s = await until((v) => v.state === 'playing' && v.time > 1, 30_000);
+check('outpost courtyard starts', s?.map === 'outpost' && s.game.points === 500, s && `${s.calls} draw calls`);
+const outpostColours = await shot('28-outpost-start');
+check('outpost canvas not blank', outpostColours > 40, `${outpostColours} colours`);
+s = await until((v) => v.game.round === 1 && v.game.zombies.length > 0, 20_000);
+check('the dead arrive at the outpost', s);
+if (!smoke) {
+  s = await hunt(200, (v) => v.game.round >= 3 || v.ended);
+  check('rounds advance at the outpost', s.game.round >= 2, `round ${s.game.round}, ${s.game.kills} kills`);
+  await shot('29-outpost-fight');
+  const f = await snap();
+  check('outpost frame rate', f.fps >= 55, `${f.fps.toFixed(0)} FPS at ${f.quality} x${f.scale}, ${f.calls} calls`);
+
+  funded = true;
+  await page.goto(url);
+  await page.waitForFunction(() => window.blackout);
+  await page.locator('[data-play=outpost]').click();
+  await until((v) => v.state === 'playing' && v.time > 1, 30_000);
+  let b = await buy([[4.8, 9.5], [4.8, 10.4]], 'Double Tap', (v) => v.game.perks.includes('doubletap'));
+  check('outpost perk machine sells Double Tap', b?.spent === 2000);
+  await shot('30-outpost-perk');
+  b = await buy([[7.2, 7], [7.2, 3], [7.2, -3.8], [9.8, -4.7], [13, -5], [13.6, -6.4]], 'Overcharge', (v) => v.player.upgraded);
+  check('outpost upgrade machine overcharges the gun', b?.spent === 5000);
+  await shot('31-outpost-upgrade');
+  b = await buy([[11.5, -4.7], [7.2, -4.2], [6.6, -7], [0, -8.6], [-4.5, -9.6]], 'Mystery crate', (v) => v.game.crate !== 'idle');
+  check('outpost mystery crate opens', b?.spent === 950);
+  await sleep(700);
+  await shot('32-outpost-crate');
 }
 
 check('no console or page errors', errors.length === 0, errors.slice(0, 5).join(' | '));

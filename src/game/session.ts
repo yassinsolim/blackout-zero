@@ -271,6 +271,7 @@ export abstract class Session {
     const w = p.weapon;
     const { audio, view, fx, stage, camera, rng } = this.ctx;
     this.shotsFired++;
+    this.player.sinceShot = 0;
     const yaw = p.body.yaw + this.recoilYaw.value;
     const pitch = p.pitch + this.recoilPitch.value;
     const angle = spreadAngle(w.def, this.spreadState());

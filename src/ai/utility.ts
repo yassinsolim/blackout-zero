@@ -4,52 +4,38 @@ export type Difficulty = 'recruit' | 'regular' | 'veteran';
 
 export interface DifficultyTuning {
   label: string;
-  /** Seconds between seeing an enemy and the first shot. */
-  reaction: number;
-  /** Aim error in radians. */
-  aimError: number;
-  /** Radians per second. */
-  turnSpeed: number;
-  burst: readonly [number, number];
-  burstPause: readonly [number, number];
-  /** Cosine of half the view cone. */
-  viewCos: number;
   /** Multiplier on damage dealt to the player. */
   damage: number;
   aggression: number;
 }
 
+/** Reaction and aim live in `human.ts`. */
 export const DIFFICULTY: Record<Difficulty, DifficultyTuning> = {
-  recruit: {
-    label: 'Recruit', reaction: 0.75, aimError: 0.075, turnSpeed: 3.2, burst: [2, 4], burstPause: [0.55, 1.1],
-    viewCos: 0.5, damage: 0.55, aggression: 0.25,
-  },
-  regular: {
-    label: 'Regular', reaction: 0.42, aimError: 0.042, turnSpeed: 5.5, burst: [3, 6], burstPause: [0.32, 0.7],
-    viewCos: 0.3, damage: 0.8, aggression: 0.5,
-  },
-  veteran: {
-    label: 'Veteran', reaction: 0.22, aimError: 0.021, turnSpeed: 9, burst: [4, 9], burstPause: [0.16, 0.4],
-    viewCos: 0.1, damage: 1, aggression: 0.8,
-  },
+  recruit: { label: 'Recruit', damage: 0.55, aggression: 0.25 },
+  regular: { label: 'Regular', damage: 0.8, aggression: 0.5 },
+  veteran: { label: 'Veteran', damage: 1, aggression: 0.8 },
 };
 
-export type BotAction = 'engage' | 'cover' | 'reload' | 'hunt' | 'patrol';
+export type BotAction = 'engage' | 'cover' | 'reload' | 'hunt' | 'flank' | 'hold' | 'patrol';
 
 export interface BotContext {
   /** Fractions of the maximum. */
   health: number;
   ammo: number;
   enemyVisible: boolean;
-  /** Seconds since an enemy was last seen; Infinity when none is remembered. */
+  /** Seconds since an enemy was last seen or heard; Infinity when none is remembered. */
   sinceSeen: number;
   /** 1 right after being hit, fading to 0. */
   underFire: number;
   aggression: number;
+  /** -1..1: how much the bot likes to wait for an enemy, and to come from the side. */
+  patience: number;
+  flanking: number;
 }
 
 export function scoreActions(c: BotContext): Record<BotAction, number> {
   const threatened = c.enemyVisible || c.sinceSeen < 3;
+  const lost = !c.enemyVisible && c.sinceSeen < 8;
   return {
     engage: c.enemyVisible && c.ammo > 0 ? 0.55 + 0.25 * c.health + 0.15 * c.aggression : 0,
     cover: threatened
@@ -58,18 +44,24 @@ export function scoreActions(c: BotContext): Record<BotAction, number> {
         ? 0.35
         : 0,
     reload: c.ammo <= 0 ? 0.95 : c.ammo < 0.7 ? (1 - c.ammo) * (c.enemyVisible ? 0.2 : 0.75) : 0,
-    hunt: !c.enemyVisible && c.sinceSeen < 8 ? 0.5 + 0.15 * c.aggression - 0.03 * c.sinceSeen : 0,
+    hunt: lost ? 0.5 + 0.15 * c.aggression - 0.03 * c.sinceSeen : 0,
+    flank: lost ? 0.42 + 0.3 * c.flanking - 0.02 * c.sinceSeen : 0,
+    hold: lost && c.sinceSeen < 5 ? 0.44 + 0.22 * c.patience - 0.03 * c.sinceSeen : 0,
     patrol: 0.25,
   };
 }
 
-/** Highest score wins; the running action gets a bonus so bots do not dither. */
-export function chooseAction(c: BotContext, current: BotAction | null = null): BotAction {
+/**
+ * Highest score wins; the running action gets a bonus so bots do not dither. `waver` returns a little
+ * doubt per option, so close calls do not always fall the same way.
+ */
+export function chooseAction(c: BotContext, current: BotAction | null = null, waver: () => number = () => 0): BotAction {
   const scores = scoreActions(c);
   let best: BotAction = 'patrol';
   let bestScore = -Infinity;
   for (const key of Object.keys(scores) as BotAction[]) {
-    const s = scores[key] + (key === current && scores[key] > 0 ? 0.07 : 0);
+    if (scores[key] <= 0) continue;
+    const s = scores[key] + (key === current ? 0.07 : 0) + waver();
     if (s > bestScore) {
       bestScore = s;
       best = key;

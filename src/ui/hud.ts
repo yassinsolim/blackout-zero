@@ -106,7 +106,7 @@ export class Hud {
       limit: new Live(el('limit', clock)),
       them: new Live(el('n', them, 'span')),
       themBar: el('fill', el('track', them)),
-      streaks: [['3', 'UAV'], ['5', 'AIRSTRIKE']].map(([n, t]) => {
+      streaks: [['3', 'UAV'], ['5', 'AIRSTRIKE'], ['7', 'GUNSHIP']].map(([n, t]) => {
         const s = el('streak', streaks);
         s.innerHTML = `<b>${n}</b><span>${t}</span><kbd>Q</kbd>`;
         return s;

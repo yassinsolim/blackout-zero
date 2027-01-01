@@ -1,5 +1,6 @@
 import type { Difficulty } from '../ai/utility';
 import type { ArenaRules } from '../modes/tdm';
+import type { CamoId } from '../weapons/camos';
 import type { QualitySetting } from './quality';
 
 export interface Settings {
@@ -11,6 +12,7 @@ export interface Settings {
   showFps: boolean;
   difficulty: Difficulty;
   rules: ArenaRules;
+  camo: CamoId;
 }
 
 const DEFAULTS: Settings = {
@@ -22,6 +24,7 @@ const DEFAULTS: Settings = {
   showFps: false,
   difficulty: 'regular',
   rules: 'tdm',
+  camo: 'factory',
 };
 
 const KEY = 'blackout-zero:settings';

@@ -200,8 +200,11 @@ export class NavGraph {
     return best;
   }
 
-  /** A* over the graph, then string-pulled. Empty when there is no route. */
-  findPath(from: Vec3, to: Vec3): Vec3[] {
+  /**
+   * A* over the graph, then string-pulled. Empty when there is no route. Ground within `avoid.r` of
+   * `avoid` costs four times as much, which sends a flanker the long way round.
+   */
+  findPath(from: Vec3, to: Vec3, avoid?: { x: number; z: number; r: number }): Vec3[] {
     const start = this.nearest(from);
     const goal = this.nearest(to);
     if (start < 0 || goal < 0) return [];
@@ -224,7 +227,8 @@ export class NavGraph {
         const o = links[cur * 8 + d];
         if (o < 0 || closed[o]) continue;
         const n = nodes[o];
-        const cost = g[cur] + Math.hypot(n.x - c.x, n.y - c.y, n.z - c.z);
+        const toll = avoid && Math.hypot(n.x - avoid.x, n.z - avoid.z) < avoid.r ? 4 : 1;
+        const cost = g[cur] + Math.hypot(n.x - c.x, n.y - c.y, n.z - c.z) * toll;
         if (cost < g[o]) {
           g[o] = cost;
           parent[o] = cur;

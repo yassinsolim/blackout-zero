@@ -5,7 +5,8 @@ import { Screen } from '../engine/screen';
 import { saveSettings, type Settings } from '../engine/settings';
 import { Input } from '../input/input';
 import { TouchControls } from '../input/touch';
-import { Stage, type StageId } from '../maps/stage';
+import { MAPS, type StageId } from '../maps';
+import { Stage } from '../maps/stage';
 import { Hud } from '../ui/hud';
 import type { Menu } from '../ui/menu';
 import { WEAPON_ORDER } from '../weapons/defs';
@@ -14,7 +15,13 @@ import { ArenaSession } from './arena';
 import { Session, type GameContext } from './session';
 import { ZombiesSession } from './zombies';
 
-const TITLES: Record<StageId, string> = { killhouse: 'KILLHOUSE', bunker: 'DER BUNKER' };
+/** How each map sounds, and how it lights the gun: key colour and power, sky, ground, fill power. */
+const MOODS: Record<StageId, { reverb: number; bed: 'wind' | 'rain'; gun: readonly [number, number, number, number, number] }> = {
+  killhouse: { reverb: 0.2, bed: 'wind', gun: [0xffb784, 2.3, 0x9db4dd, 0x54463c, 1.25] },
+  yard: { reverb: 0.3, bed: 'wind', gun: [0xfff0d8, 2.5, 0xbfd6e6, 0x5a5850, 1.3] },
+  bunker: { reverb: 0.42, bed: 'rain', gun: [0xffb47a, 1.5, 0x7f93b5, 0x3a2a20, 1.1] },
+  outpost: { reverb: 0.26, bed: 'wind', gun: [0xb4ccff, 2, 0x86a0d6, 0x4a3420, 1.1] },
+};
 const END_DELAY = 2.2;
 const nextFrame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
 
@@ -59,6 +66,7 @@ export class App {
       this.stage?.applyQuality(q);
     };
     this.screen.setQuality(settings.quality);
+    this.view.setCamo(settings.camo);
     document.addEventListener('pointerlockchange', () => {
       if (this.wasLocked && !this.input.locked && this.state === 'playing') this.pause();
       this.wasLocked = this.input.locked;
@@ -79,6 +87,7 @@ export class App {
     saveSettings(this.settings);
     if (key === 'quality') this.screen.setQuality(this.settings.quality);
     else if (key === 'volume') this.audio.setVolume(this.settings.volume);
+    else if (key === 'camo') this.view.setCamo(this.settings.camo);
     else if (key === 'showFps') this.hud.frameRate('');
   }
 
@@ -96,9 +105,7 @@ export class App {
     this.stage = stage;
     stage.applyQuality(this.screen.profile);
     stage.scene.add(this.fx.group);
-    const { environment } = stage.scene;
-    if (id === 'killhouse') this.view.setLighting(environment, 0xffb784, 2.3, 0x9db4dd, 0x54463c, 1.25);
-    else this.view.setLighting(environment, 0xffb47a, 1.5, 0x7f93b5, 0x3a2a20, 1.1);
+    this.view.setLighting(stage.scene.environment, ...MOODS[id].gun);
     return stage;
   }
 
@@ -110,12 +117,12 @@ export class App {
     this.input.lock();
     this.leave();
     this.state = 'loading';
-    this.menu.loading(TITLES[id]);
+    this.menu.loading(MAPS[id].title);
     await nextFrame();
     const stage = this.enterStage(id);
     await nextFrame();
     await this.audio.prepare();
-    this.audio.setRoom(id === 'bunker' ? 0.42 : 0.2, id === 'bunker' ? 'rain' : 'wind');
+    this.audio.setRoom(MOODS[id].reverb, MOODS[id].bed);
     this.view.preload(WEAPON_ORDER);
 
     this.fx.clear();
@@ -123,8 +130,9 @@ export class App {
       stage, camera: this.screen.camera, view: this.view, fx: this.fx, audio: this.audio, hud: this.hud, settings: this.settings,
       rng: mulberry32((Math.random() * 2 ** 32) >>> 0),
     };
-    this.hud.show(id === 'bunker' ? 'zombies' : 'arena');
-    const session = id === 'bunker' ? new ZombiesSession(ctx) : new ArenaSession(ctx, this.settings.rules);
+    const { map } = stage;
+    this.hud.show(map.kind);
+    const session = map.kind === 'zombies' ? new ZombiesSession(ctx, map) : new ArenaSession(ctx, map, this.settings.rules);
     this.session = session;
     // Compile every shader now instead of on the first shot.
     this.view.showAll(true);
@@ -249,7 +257,7 @@ export class App {
     const base = {
       state: this.state, fps: this.fps, gpu: this.screen.gpu, quality: this.screen.level, scale: this.screen.scale,
       calls: info.render.calls, triangles: info.render.triangles, sounds: this.audio.played, audio: this.audio.state,
-      locked: this.input.locked,
+      locked: this.input.locked, map: this.stage?.id ?? null, camo: this.settings.camo,
     };
     const s = this.session;
     if (!s) return base;
