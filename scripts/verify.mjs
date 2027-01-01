@@ -195,7 +195,7 @@ const reloaded = await until((v) => v.player.mag === 30, 8000);
 check('reload refills the magazine', reloading && reloaded, `${mag} -> ${reloaded?.player.mag}`);
 
 await page.keyboard.down('Tab');
-await sleep(400);
+await page.locator('.board').waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
 check('Tab shows the scoreboard', await page.locator('.board').isVisible(), `${await page.locator('.board .line').count()} rows`);
 await shot('09-scoreboard');
 await page.keyboard.up('Tab');
