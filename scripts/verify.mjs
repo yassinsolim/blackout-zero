@@ -60,6 +60,11 @@ const until = async (test, ms = 20_000) => {
     await sleep(60);
   }
 };
+/** Waits in game time, which runs slower than the clock when frames take over 0.1 s. */
+const play = async (seconds) => {
+  const from = (await snap()).time;
+  return until((v) => v.time >= from + seconds, seconds * 1000 + 8000);
+};
 const text = (sel) => page.locator(sel).first().textContent();
 
 /** Share of distinct colours in the picture: a blank or dead canvas has one. */
@@ -146,7 +151,7 @@ for (const [id, key] of Object.entries(names)) {
   await until((v) => v.player.alive, 8000);
   await page.keyboard.press(`Digit${key}`);
   await until((v) => v.player.weapon === id, 3000);
-  await sleep(smoke ? 1500 : 900);
+  await play(0.9);
   const before = await snap();
   await page.mouse.down();
   const fired = await until((v) => v.shots > before.shots, 4000);
@@ -167,9 +172,10 @@ for (const [id, key] of Object.entries(names)) {
 
 await until((v) => v.player.alive, 8000);
 await page.keyboard.press('Digit1');
-await sleep(900);
+await until((v) => v.player.weapon === 'm416', 3000);
+await play(0.9);
 await page.mouse.down();
-await sleep(600);
+await play(0.6);
 await page.mouse.up();
 s = await snap();
 const mag = s.player.mag;
